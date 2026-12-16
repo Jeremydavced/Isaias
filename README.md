@@ -23,10 +23,9 @@ Activa el entorno (`.\.venv\Scripts\Activate.ps1` en PowerShell, `source .venv/b
 
 ```sh
 python -m pip install -r requirements.txt
-python -m pip install pgvector
 ```
 
-`documentos.py` importa el paquete Python `pgvector`, que no figura en el `requirements.txt` revisado; por eso se instala aparte en un entorno nuevo. Es distinto de la extensión instalada en PostgreSQL.
+`requirements.txt` instala el paquete Python `pgvector`; no sustituye a la extensión `vector` en PostgreSQL.
 
 Configura estas variables en el entorno (o en un `.env` local, excluido de Git). No escribas valores en el README, en capturas ni en el repositorio.
 
