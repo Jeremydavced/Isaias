@@ -4,6 +4,7 @@ langchain-google-genai==4.6.0
 langchain-tavily==0.2.18
 langgraph-checkpoint-postgres==3.3.0
 psycopg[binary]==3.3.10
+pgvector==0.4.2
 python-dotenv==1.2.4
 fastapi==0.128.0
 uvicorn==0.38.0
