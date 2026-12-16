@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block titulo %}Hilo no encontrado · Isaias{% endblock %}
+{% block acciones %}<a class="pastilla" href="/hilos">Hilos</a>{% endblock %}
+{% block cuerpo %}
+<section class="ausente">
+  <h1>No se encontró ese hilo.</h1>
+  <p>Puede que no exista o que pertenezca a otra cuenta.</p>
+  <a class="primario" href="/hilos">Volver a tus conversaciones</a>
+</section>
+{% endblock %}

@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block titulo %}Mis conversaciones · Isaias{% endblock %}
+{% block acciones %}
+<a class="pastilla" href="/hilos">Hilos</a>
+<form class="salir" method="post" action="/salir"><button class="pastilla" type="submit">Salir</button></form>
+{% endblock %}
+{% block cuerpo %}
+{% if aviso %}<p class="aviso">{{ aviso }}</p>{% endif %}
+<div class="aplicacion">
+  {% include "lateral.html" %}
+  <section class="panel">
+    <div class="espacio">
+      <p class="ceja">Tu espacio</p>
+      <h1>Mis conversaciones</h1>
+      <p>Abre un hilo anterior o empieza con un tema nuevo.</p>
+    </div>
+    <form class="crear" id="nuevo" method="post" action="/hilos">
+      <label>Nuevo hilo
+        <input name="titulo" maxlength="80" placeholder="Ej. Repaso para el examen">
+      </label>
+      <button class="primario" type="submit">+ Crear hilo</button>
+    </form>
+    <div class="lista-hilos">
+      <h2>Hilos recientes</h2>
+      {% if hilos %}
+        {% for id, titulo in hilos %}
+        <a class="tarjeta-hilo" href="/hilos/{{ id }}">
+          <span>
+            <strong>{{ titulo }}</strong>
+            <small>Conversación de estudio</small>
+          </span>
+          <span class="abrir">Abrir</span>
+        </a>
+        {% endfor %}
+      {% else %}
+        <p>Todavía no tienes hilos.</p>
+      {% endif %}
+    </div>
+  </section>
+</div>
+{% endblock %}

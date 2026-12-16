@@ -1,0 +1,15 @@
+<aside class="lateral">
+  <div class="lateral-cabeza">
+    <strong>Conversaciones</strong>
+  </div>
+  <a class="nuevo" href="/hilos#nuevo">+ Nuevo hilo</a>
+  {% if hilos %}
+  <p class="recientes">Recientes</p>
+  <nav>
+    {% for id, nombre in hilos %}
+    <a class="{% if hilo_id is defined and id == hilo_id %}activo{% endif %}" href="/hilos/{{ id }}">{{ nombre }}</a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+  <p class="correo-lateral">{{ correo }}</p>
+</aside>

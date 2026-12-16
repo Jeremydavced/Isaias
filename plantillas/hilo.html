@@ -1,0 +1,224 @@
+{% extends "base.html" %}
+{% block titulo %}{{ titulo }} · Isaias{% endblock %}
+{% block acciones %}
+<a class="pastilla" href="/hilos">Hilos</a>
+<form class="salir" method="post" action="/salir"><button class="pastilla" type="submit">Salir</button></form>
+{% endblock %}
+{% block cuerpo %}
+{% if aviso %}<p class="aviso">{{ aviso }}</p>{% endif %}
+<div class="aplicacion">
+  {% include "lateral.html" %}
+  <section class="panel conversacion">
+    <p class="ceja">Conversación</p>
+    <h1>{{ titulo }}</h1>
+    {% if mensajes %}
+    <div class="mensajes">
+      {% for mensaje in mensajes %}
+      <article class="{% if mensaje.autor == 'Tú' %}mensaje-usuario{% else %}mensaje-isaias{% endif %}">
+        <strong>{{ mensaje.autor }}</strong>
+        <p>{{ mensaje.texto }}</p>
+        {% if mensaje.cita %}
+        <span class="cita">{{ mensaje.cita }}{% if mensaje.archivo %} <small>{{ mensaje.archivo }}</small>{% endif %}</span>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="vacio">
+      <span class="pill-verde">Consulta de apuntes</span>
+      <h2>¿Qué quieres repasar?</h2>
+      <p>Escribe tu pregunta o prueba el ejemplo de PortuData.</p>
+      <button class="ejemplo" type="button" id="usar-ejemplo">Usar pregunta de ejemplo</button>
+    </div>
+    {% endif %}
+    <form class="compositor" method="post" action="/hilos/{{ hilo_id }}">
+      <label for="pregunta">Tu pregunta</label>
+      <div class="envio">
+        <textarea id="pregunta" name="pregunta" rows="2" placeholder="Escribe tu pregunta..." required></textarea>
+        <button class="primario" id="enviar" type="submit">Enviar</button>
+      </div>
+    </form>
+  </section>
+</div>
+<script>
+  const PREGUNTA_EJEMPLO = "Según mis apuntes, ¿qué pasa con la vista global si Patio deja de responder?";
+  const ESTADOS = {
+    esperando: "Pensando cómo responder…",
+    apuntes: "Consultando tus apuntes…",
+    web: "Buscando en la web…",
+    escribiendo: "Escribiendo la respuesta…",
+  };
+  const ejemplo = document.getElementById("usar-ejemplo");
+  const formulario = document.querySelector(".compositor");
+  const campo = document.getElementById("pregunta");
+  const boton = document.getElementById("enviar");
+  let ocupado = false;
+
+  if (ejemplo) {
+    ejemplo.addEventListener("click", () => {
+      if (ocupado) return;
+      campo.value = PREGUNTA_EJEMPLO;
+      campo.focus();
+    });
+  }
+
+  function listaMensajes() {
+    let lista = document.querySelector(".mensajes");
+    if (!lista) {
+      document.querySelector(".vacio")?.remove();
+      lista = document.createElement("div");
+      lista.className = "mensajes";
+      formulario.before(lista);
+    }
+    return lista;
+  }
+
+  function burbujaUsuario(texto) {
+    const lista = listaMensajes();
+    const previa = lista.querySelector(".mensaje-usuario:last-of-type p");
+    if (previa && previa.textContent === texto) return;
+    const articulo = document.createElement("article");
+    articulo.className = "mensaje-usuario";
+    const autor = document.createElement("strong");
+    autor.textContent = "Tú";
+    const parrafo = document.createElement("p");
+    parrafo.textContent = texto;
+    articulo.append(autor, parrafo);
+    lista.append(articulo);
+  }
+
+  function burbujaIsaias() {
+    const articulo = document.createElement("article");
+    articulo.className = "mensaje-isaias";
+    articulo.setAttribute("aria-busy", "true");
+    const autor = document.createElement("strong");
+    autor.textContent = "Isaias";
+    const estado = document.createElement("p");
+    estado.className = "estado";
+    estado.setAttribute("role", "status");
+    estado.setAttribute("aria-live", "polite");
+    const puntos = document.createElement("span");
+    puntos.className = "puntos";
+    puntos.setAttribute("aria-hidden", "true");
+    puntos.append(document.createElement("span"), document.createElement("span"), document.createElement("span"));
+    const textoEstado = document.createElement("span");
+    textoEstado.className = "estado-texto";
+    textoEstado.textContent = ESTADOS.esperando;
+    estado.append(puntos, textoEstado);
+    const fuentes = document.createElement("div");
+    fuentes.className = "fuentes";
+    const respuesta = document.createElement("p");
+    respuesta.className = "respuesta";
+    articulo.append(autor, estado, fuentes, respuesta);
+    listaMensajes().append(articulo);
+    return articulo;
+  }
+
+  function pintarFuentes(contenedor, fuentes) {
+    contenedor.replaceChildren();
+    for (const fuente of fuentes) {
+      const detalle = document.createElement("details");
+      detalle.className = "fuente";
+      const resumen = document.createElement("summary");
+      resumen.textContent = fuente.titulo || "Fuente";
+      detalle.append(resumen);
+      if (fuente.extracto) {
+        const extracto = document.createElement("p");
+        extracto.textContent = fuente.extracto;
+        detalle.append(extracto);
+      }
+      if (fuente.archivo) {
+        const archivo = document.createElement("small");
+        archivo.textContent = fuente.archivo;
+        detalle.append(archivo);
+      }
+      if (fuente.url && fuente.url.startsWith("http")) {
+        const enlace = document.createElement("a");
+        enlace.href = fuente.url;
+        enlace.textContent = fuente.url;
+        enlace.target = "_blank";
+        enlace.rel = "noopener";
+        detalle.append(enlace);
+      }
+      contenedor.append(detalle);
+    }
+  }
+
+  async function leerEventos(cuerpo, alEvento) {
+    const lector = cuerpo.getReader();
+    const decodificador = new TextDecoder();
+    let resto = "";
+    while (true) {
+      const { value, done } = await lector.read();
+      if (done) break;
+      resto += decodificador.decode(value, { stream: true });
+      const trozos = resto.split("\n\n");
+      resto = trozos.pop() || "";
+      for (const trozo of trozos) {
+        if (!trozo.trim()) continue;
+        let nombre = "message";
+        const datos = [];
+        for (const linea of trozo.split("\n")) {
+          if (linea.startsWith("event:")) nombre = linea.slice(6).trim();
+          else if (linea.startsWith("data:")) datos.push(linea.slice(5).trim());
+        }
+        if (datos.length) alEvento(nombre, JSON.parse(datos.join("\n")));
+      }
+    }
+  }
+
+  formulario.addEventListener("submit", async (evento) => {
+    evento.preventDefault();
+    if (ocupado) return;
+    const pregunta = campo.value.trim();
+    if (!pregunta) return;
+    const datos = new FormData(formulario);
+    ocupado = true;
+    boton.disabled = true;
+    campo.disabled = true;
+    burbujaUsuario(pregunta);
+    const burbuja = burbujaIsaias();
+    const estado = burbuja.querySelector(".estado");
+    const textoEstado = burbuja.querySelector(".estado-texto");
+    const respuesta = burbuja.querySelector(".respuesta");
+    let fallo = false;
+    try {
+      const resultado = await fetch(formulario.action, {
+        method: "POST",
+        headers: { Accept: "text/event-stream" },
+        body: datos,
+      });
+      if (!resultado.ok || !resultado.body) throw new Error("corte");
+      await leerEventos(resultado.body, (nombre, carga) => {
+        if (nombre === "status" && ESTADOS[carga.estado]) {
+          textoEstado.textContent = ESTADOS[carga.estado];
+        } else if (nombre === "sources") {
+          pintarFuentes(burbuja.querySelector(".fuentes"), carga.fuentes || []);
+        } else if (nombre === "delta") {
+          respuesta.textContent += carga.texto || "";
+        } else if (nombre === "error") {
+          fallo = true;
+          textoEstado.textContent = carga.mensaje || "No se pudo continuar la conversación.";
+        }
+      });
+      if (fallo) throw new Error("respuesta");
+      estado.hidden = true;
+      burbuja.setAttribute("aria-busy", "false");
+      campo.value = "";
+      boton.textContent = "Enviar";
+    } catch (error) {
+      if (!fallo) {
+        textoEstado.textContent = "No se pudo continuar la conversación.";
+      }
+      burbuja.querySelector(".puntos").hidden = true;
+      burbuja.setAttribute("aria-busy", "false");
+      boton.textContent = "Reintentar";
+    } finally {
+      ocupado = false;
+      boton.disabled = false;
+      campo.disabled = false;
+      campo.focus();
+    }
+  });
+</script>
+{% endblock %}

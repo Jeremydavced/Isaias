@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block titulo %}Crear cuenta · Isaias{% endblock %}
+{% block acciones %}<a class="pastilla" href="/entrar">Ya tengo cuenta</a>{% endblock %}
+{% block cuerpo %}
+<section class="acceso">
+  {% include "presentacion.html" %}
+  <section class="tarjeta-acceso">
+    <p class="ceja">Acceso a Isaias</p>
+    <h1>Crear cuenta</h1>
+    <p class="intro">Crea tu cuenta para guardar tus conversaciones.</p>
+    {% if aviso %}<p class="aviso">{{ aviso }}</p>{% endif %}
+    <form class="cuenta" method="post" action="/registro">
+      <label>Correo electrónico
+        <input name="correo" type="email" autocomplete="username" placeholder="tu.correo@ejemplo.com" required>
+      </label>
+      <label>Contraseña
+        <input name="clave" type="password" autocomplete="new-password" minlength="8" placeholder="Elige una contraseña" required>
+      </label>
+      <button class="primario" type="submit">Crear cuenta</button>
+    </form>
+    <p class="nota">La contraseña se guarda cifrada. Solo tú puedes abrir tus hilos.</p>
+    <p class="cambio">¿Ya tienes cuenta? <a href="/entrar">Inicia sesión</a></p>
+  </section>
+</section>
+{% endblock %}
