@@ -2,9 +2,9 @@
 
 ## Vista global
 
-La vista global se consulta desde PostgreSQL, en el muelle. Reúne la carga seca del patio y la carga refrigerada del depósito frío. En el informe, vista_contenedores_global se reconstruye con UNION ALL: 4 contenedores secos más 3 refrigerados, 7 filas y 7 identificadores distintos.
+La vista global se consulta desde Muelle, que usa PostgreSQL. Reúne la carga seca de Patio, que usa SQL Server, y la carga refrigerada del depósito Frío, que usa MySQL. En el informe, vista_contenedores_global se reconstruye con UNION ALL: 4 contenedores secos más 3 refrigerados, 7 filas y 7 identificadores distintos.
 
-El patio central usa SQL Server. Si Patio deja de responder, la vista global se bloquea porque falta el fragmento de carga seca. Las consultas locales del muelle y del depósito frío siguen disponibles. Al reiniciar el patio, el laboratorio del informe recuperó las 7 filas. La autonomía local se conserva, pero la vista global puede fallar. No se promete alta disponibilidad total.
+Si Patio deja de responder, la vista global se bloquea porque falta el fragmento de carga seca. Las consultas locales del muelle y del depósito frío siguen disponibles. Al reiniciar el patio, el laboratorio del informe recuperó las 7 filas. La autonomía local se conserva, pero la vista global puede fallar. No se promete alta disponibilidad total.
 
 ## Estiba
 
