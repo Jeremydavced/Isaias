@@ -27,6 +27,9 @@ PROMPT_SISTEMA = (
     "No inventes URLs. "
     "Si la pregunta es sobre los apuntes o las notas, usa solo buscar_documentos. "
     "Cita el archivo y la sección que devuelva. "
+    "Si una repregunta sigue tratando de los apuntes, vuelve a usar buscar_documentos y verifica cada dato nuevo. "
+    "Si el pasaje no respalda un dato específico, como el motor de un nodo, di que los apuntes no lo indican. "
+    "No lo deduzcas de un pasaje cercano ni de una respuesta anterior tuya. "
     "Si buscar_documentos responde SIN_EVIDENCIA, dilo y no uses tavily_search para completar esa respuesta. "
     "Recuerdas los mensajes anteriores de este mismo hilo."
 )
