@@ -17,15 +17,30 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Stre
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from adjuntos import LIMITE_BYTES, extraer_pdf, repositorio
+from adjuntos import LIMITE_BYTES, extraer_pdf, pasajes_de, repositorio
 from documentos import cargar_apuntes
-from main import consultar, eventos_de_respuesta, mensajes_del_hilo, texto_de_respuesta
+from main import (
+    MENSAJE_ERROR_PDF,
+    consultar,
+    ejecutar_con_espera,
+    eventos_de_respuesta,
+    eventos_del_adjunto,
+    mensajes_del_hilo,
+    olvidar_adjunto,
+    texto_de_respuesta,
+)
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "plantillas"))
 COOKIE = "sesion"
 ITERACIONES = 200_000
 _hilos_ocupados: set[str] = set()
 _hilos_guardia = threading.Lock()
+ESPERA_LECTURA = 20
+_PISTA_ADJUNTO = re.compile(
+    r"\b(pdf|documento|archivo|adjunto|resume|resumen|resumir)\b",
+    re.IGNORECASE,
+)
+_PISTA_WEB = re.compile(r"en la web|en internet|en l[ií]nea", re.IGNORECASE)
 
 
 def ocupar_hilo(clave: str) -> bool:
@@ -34,6 +49,22 @@ def ocupar_hilo(clave: str) -> bool:
             return False
         _hilos_ocupados.add(clave)
         return True
+
+
+def _pide_adjunto(pregunta: str) -> bool:
+    return _PISTA_ADJUNTO.search(pregunta) is not None
+
+
+def _pide_web(pregunta: str) -> bool:
+    return _PISTA_WEB.search(pregunta) is not None
+
+
+def _usa_el_adjunto(pregunta: str, estado: str) -> bool:
+    if _pide_web(pregunta) and not _pide_adjunto(pregunta):
+        return False
+    if _pide_adjunto(pregunta):
+        return True
+    return estado == "ok"
 
 
 def liberar_hilo(clave: str) -> None:
@@ -468,9 +499,10 @@ def continuar_hilo(request: Request, hilo_id: str, pregunta: str = Form("")):
             status_code=400,
         )
     clave = f"{usuario_id}:{identificador}"
+    sse = "text/event-stream" in request.headers.get("accept", "")
     if not ocupar_hilo(clave):
-        if "text/event-stream" in request.headers.get("accept", ""):
-            return StreamingResponse(
+        if sse:
+            return _respuesta_sse(
                 iter(
                     [
                         evento_sse(
@@ -480,8 +512,7 @@ def continuar_hilo(request: Request, hilo_id: str, pregunta: str = Form("")):
                             },
                         )
                     ]
-                ),
-                media_type="text/event-stream",
+                )
             )
         return vista_hilo(
             request,
@@ -493,12 +524,60 @@ def continuar_hilo(request: Request, hilo_id: str, pregunta: str = Form("")):
             "Isaias todavía está respondiendo este hilo.",
             status_code=409,
         )
-    if "text/event-stream" in request.headers.get("accept", ""):
-        return StreamingResponse(
-            _flujo_sse(clave, pregunta),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    try:
+        consulta_pdf = ejecutar_con_espera(
+            pasajes_de,
+            (usuario_id, identificador, pregunta),
+            ESPERA_LECTURA,
         )
+    except Exception as error:
+        print(f"No se pudo leer el PDF ({type(error).__name__}).")
+        if sse:
+            return _respuesta_sse(_flujo_error(clave))
+        try:
+            return vista_hilo(
+                request,
+                correo,
+                usuario_id,
+                identificador,
+                titulo,
+                presentar(mensajes_del_hilo(clave)),
+                MENSAJE_ERROR_PDF,
+                status_code=502,
+            )
+        finally:
+            liberar_hilo(clave)
+    if _usa_el_adjunto(pregunta, consulta_pdf.estado):
+        if sse:
+            return _respuesta_sse(
+                _flujo_adjunto(clave, pregunta, consulta_pdf.estado, consulta_pdf.fragmentos)
+            )
+        try:
+            list(
+                eventos_del_adjunto(
+                    clave,
+                    pregunta,
+                    consulta_pdf.estado,
+                    consulta_pdf.fragmentos,
+                )
+            )
+        except Exception as error:
+            print(f"No se pudo consultar el PDF ({type(error).__name__}).")
+            return vista_hilo(
+                request,
+                correo,
+                usuario_id,
+                identificador,
+                titulo,
+                presentar(mensajes_del_hilo(clave)),
+                MENSAJE_ERROR_PDF,
+                status_code=502,
+            )
+        finally:
+            liberar_hilo(clave)
+        return RedirectResponse(f"/hilos/{identificador}", status_code=303)
+    if sse:
+        return _respuesta_sse(_flujo_sse(clave, pregunta))
     try:
         resultado = consultar(clave, pregunta)
         texto_de_respuesta(resultado["messages"][-1].content)
@@ -565,13 +644,43 @@ def quitar_documento(request: Request, hilo_id: str):
         return dueno
     usuario_id, identificador = dueno
     repositorio().quitar(usuario_id, identificador)
+    try:
+        olvidar_adjunto(f"{usuario_id}:{identificador}")
+    except Exception as error:
+        print(f"No se pudo retirar la respuesta del PDF ({type(error).__name__}).")
     return {"ok": True}
+
+
+def _respuesta_sse(contenido):
+    return StreamingResponse(
+        contenido,
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _emitir(eventos):
+    for evento in eventos:
+        nombre = evento.get("tipo", "message")
+        yield evento_sse(nombre, {k: v for k, v in evento.items() if k != "tipo"})
+
+
+def _flujo_error(clave: str):
+    try:
+        yield from _emitir([{"tipo": "error", "mensaje": MENSAJE_ERROR_PDF}])
+    finally:
+        liberar_hilo(clave)
+
+
+def _flujo_adjunto(clave: str, pregunta: str, estado: str, fragmentos):
+    try:
+        yield from _emitir(eventos_del_adjunto(clave, pregunta, estado, fragmentos))
+    finally:
+        liberar_hilo(clave)
 
 
 def _flujo_sse(clave: str, pregunta: str):
     try:
-        for evento in eventos_de_respuesta(clave, pregunta):
-            nombre = evento.get("tipo", "message")
-            yield evento_sse(nombre, {k: v for k, v in evento.items() if k != "tipo"})
+        yield from _emitir(eventos_de_respuesta(clave, pregunta))
     finally:
         liberar_hilo(clave)

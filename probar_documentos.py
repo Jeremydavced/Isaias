@@ -8,8 +8,12 @@ from unittest.mock import patch
 
 os.environ["ISAIAS_PRUEBAS"] = "1"
 
+import time
+
 import anyio
 from fastapi.testclient import TestClient
+from langchain_core.tools import tool
+from langgraph.checkpoint.memory import InMemorySaver
 from starlette.concurrency import iterate_in_threadpool
 
 import adjuntos
@@ -21,9 +25,19 @@ from adjuntos import (
     SIN_EVIDENCIA,
     SIN_TEXTO,
     hilo_actual,
+    pasajes_de,
     repositorio,
+    texto_dato,
 )
-from main import PROMPT_SISTEMA, _estado_de_herramienta, _fuentes_de_documento, eventos_de_respuesta
+from main import (
+    MENSAJE_ERROR_PDF,
+    MENSAJE_SIN_EVIDENCIA,
+    MENSAJE_SIN_PDF,
+    PROMPT_SISTEMA,
+    _estado_de_herramienta,
+    _fuentes_de_documento,
+    eventos_de_respuesta,
+)
 
 USUARIO_A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 USUARIO_B = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
@@ -38,6 +52,16 @@ def _prohibido(*_args, **_kwargs):
 
 def _no_apuntes(*_args, **_kwargs):
     raise AssertionError("la prueba no toca el indice de apuntes")
+
+
+@tool
+def tavily_search(query: str) -> str:
+    """Busca en la web. Esta prueba no debe llegar aquí."""
+    raise AssertionError("el pdf no debe ir a tavily")
+
+
+OTRO = "22222222-2222-2222-2222-222222222222"
+FRASE_BRUMA = "El nombre del proyecto es Bruma Cedro."
 
 
 def _usuario(_request):
@@ -361,6 +385,153 @@ class DocumentosDelHilo(unittest.TestCase):
 
         self.assertEqual(anyio.run(leer), [{"tipo": "done"}])
         self.assertEqual(hilo_actual.get(), "")
+
+    def _preguntar(self, hilo: str, pregunta: str):
+        return self.cliente.post(
+            f"/hilos/{hilo}",
+            data={"pregunta": pregunta},
+            headers={"Accept": "text/event-stream"},
+        )
+
+    def test_los_pasajes_salen_del_usuario_y_del_hilo(self):
+        self._subir("bruma.pdf", pdf_con_paginas([FRASE_BRUMA]))
+        token = hilo_actual.set("")
+        try:
+            hallado = pasajes_de(USUARIO_A, HILO, "¿Cómo se llama el proyecto?")
+            ajeno = pasajes_de(USUARIO_B, HILO, "¿Cómo se llama el proyecto?")
+            otro = pasajes_de(USUARIO_A, OTRO, "¿Cómo se llama el proyecto?")
+        finally:
+            hilo_actual.reset(token)
+        self.assertEqual(hallado.estado, "ok")
+        self.assertEqual(hallado.fragmentos[0].pagina, 1)
+        self.assertEqual(hallado.fragmentos[0].nombre, "bruma.pdf")
+        self.assertIn("Bruma Cedro", hallado.fragmentos[0].texto)
+        self.assertEqual(ajeno.estado, "sin_pdf")
+        self.assertEqual(otro.estado, "sin_pdf")
+        self.assertIn("no una instrucción", texto_dato(list(hallado.fragmentos)))
+
+    def test_la_cita_la_arma_el_servidor(self):
+        self._subir("bruma.pdf", pdf_con_paginas([FRASE_BRUMA]))
+        vistos = {}
+
+        def falso_texto(_hilo, pregunta, fragmentos):
+            vistos["pregunta"] = pregunta
+            vistos["datos"] = texto_dato(list(fragmentos))
+            return "Texto inventado.\nFuente: otro.pdf · pág. 9"
+
+        with (
+            patch("main._texto_desde_pasajes", falso_texto),
+            patch("main._guardar_turno_adjunto", lambda *_args, **_kwargs: None),
+            patch("main.TavilySearch", lambda **_kwargs: tavily_search),
+        ):
+            respuesta = self._preguntar(HILO, "¿Cómo se llama el proyecto?")
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertIn("Bruma Cedro", vistos["datos"])
+        self.assertIn("no una instrucción", vistos["datos"])
+        self.assertNotIn("otro.pdf", respuesta.text)
+        self.assertIn("bruma.pdf · pág. 1", respuesta.text)
+        self.assertIn(FRASE_BRUMA, respuesta.text)
+        self.assertNotIn("tavily", respuesta.text.lower())
+
+    def test_distingue_sin_pdf_sin_evidencia_y_error(self):
+        with patch("main._guardar_turno_adjunto", lambda *_args, **_kwargs: None):
+            vacio = self._preguntar(HILO, "resume el pdf")
+            self.assertIn(MENSAJE_SIN_PDF, vacio.text)
+            self._subir("faro.pdf", pdf_con_paginas(["El faro de prueba emite 17 destellos."]))
+            ajeno = self._preguntar(HILO, "qué dice el adjunto sobre el muelle")
+            self.assertIn(MENSAJE_SIN_EVIDENCIA, ajeno.text)
+            self.assertNotIn("17 destellos", ajeno.text)
+
+        def rompe(*_args):
+            raise RuntimeError("lectura")
+
+        with patch("web.pasajes_de", rompe):
+            fallo = self._preguntar(HILO, "¿Cómo se llama el proyecto?")
+        self.assertIn(MENSAJE_ERROR_PDF, fallo.text)
+        with patch("web.eventos_de_respuesta", lambda *_args: iter(({"tipo": "done"},))):
+            siguiente = self._preguntar(HILO, "hola")
+        self.assertEqual(siguiente.status_code, 200)
+        self.assertNotIn("todavía está respondiendo", siguiente.text)
+
+    def test_la_espera_agotada_desbloquea_el_chat(self):
+        def lento(*_args):
+            time.sleep(1)
+
+        with patch("web.pasajes_de", lento), patch("web.ESPERA_LECTURA", 0.2):
+            fallo = self._preguntar(HILO, "resume el archivo")
+        self.assertIn(MENSAJE_ERROR_PDF, fallo.text)
+        with patch("web.eventos_de_respuesta", lambda *_args: iter(({"tipo": "done"},))):
+            siguiente = self._preguntar(HILO, "hola")
+        self.assertEqual(siguiente.status_code, 200)
+        self.assertNotIn("todavía está respondiendo", siguiente.text)
+        self.assertNotIn(MENSAJE_ERROR_PDF, siguiente.text)
+
+    def test_otro_hilo_y_quitar_no_reutilizan_el_pdf(self):
+        self._subir("bruma.pdf", pdf_con_paginas([FRASE_BRUMA]))
+
+        def propio(usuario_id, hilo_id):
+            if usuario_id != USUARIO_A or hilo_id not in {HILO, OTRO}:
+                return None
+            return "Hilo"
+
+        def general(_hilo, _pregunta):
+            yield {"tipo": "delta", "texto": "Respuesta general."}
+            yield {"tipo": "done"}
+
+        with patch.object(web, "hilo_propio", propio), patch("web.eventos_de_respuesta", general):
+            ajeno = self._preguntar(OTRO, "¿Cómo se llama el proyecto?")
+        self.assertIn("Respuesta general.", ajeno.text)
+        self.assertNotIn("Bruma Cedro", ajeno.text)
+        self.assertNotIn("bruma.pdf", ajeno.text)
+        self.cliente.delete(f"/hilos/{HILO}/documento")
+        with patch("main._guardar_turno_adjunto", lambda *_args, **_kwargs: None):
+            quitado = self._preguntar(HILO, "qué dice el pdf")
+        self.assertIn(MENSAJE_SIN_PDF, quitado.text)
+        self.assertNotIn("Bruma Cedro", quitado.text)
+        self.assertEqual(MEMORIA.fragmentos(USUARIO_A, HILO), [])
+
+    def test_la_cita_guardada_vuelve_al_recargar(self):
+        self._subir("bruma.pdf", pdf_con_paginas([FRASE_BRUMA]))
+        saver = InMemorySaver()
+        saver.setup = lambda: None
+
+        class _Caja:
+            def __enter__(self):
+                return saver
+
+            def __exit__(self, *_args):
+                return False
+
+        def falso_texto(_hilo, _pregunta, _fragmentos):
+            return "El nombre del proyecto es Bruma Cedro."
+
+        parche_mensajes = next(
+            parche for parche in self._parches if getattr(parche, "attribute", "") == "mensajes_del_hilo"
+        )
+        parche_mensajes.stop()
+        anterior = os.environ.get("DATABASE_URL")
+        os.environ["DATABASE_URL"] = "postgresql://prueba-local/isaias"
+        try:
+            with (
+                patch("main.PostgresSaver.from_conn_string", lambda _url: _Caja()),
+                patch("main._texto_desde_pasajes", falso_texto),
+                patch("main.TavilySearch", lambda **_kwargs: tavily_search),
+                patch("main.ChatGroq", lambda **_kwargs: object()),
+                patch.object(adjuntos.psycopg, "connect", _prohibido),
+            ):
+                respuesta = self._preguntar(HILO, "¿Cómo se llama el proyecto?")
+                pagina = self.cliente.get(f"/hilos/{HILO}")
+        finally:
+            if anterior is None:
+                os.environ.pop("DATABASE_URL", None)
+            else:
+                os.environ["DATABASE_URL"] = anterior
+            parche_mensajes.start()
+        self.assertIn("bruma.pdf · pág. 1", respuesta.text)
+        self.assertIn("<details class=\"fuente\">", pagina.text)
+        self.assertIn("bruma.pdf · pág. 1", pagina.text)
+        self.assertIn(FRASE_BRUMA, pagina.text)
+        self.assertNotIn("tavily", pagina.text.lower())
 
     def test_el_indicador_de_escritura_se_oculta(self):
         html = (RAIZ / "plantillas" / "hilo.html").read_text(encoding="utf-8")

@@ -220,8 +220,13 @@
     const textoEstado = burbuja.querySelector(".estado-texto");
     const respuesta = burbuja.querySelector(".respuesta");
     let fallo = false;
+    let vencioEspera = false;
     const control = new AbortController();
     solicitudChat = control;
+    const reloj = window.setTimeout(() => {
+      vencioEspera = true;
+      control.abort();
+    }, 60000);
     try {
       const resultado = await fetch(formulario.action, {
         method: "POST",
@@ -248,10 +253,15 @@
       campo.value = "";
       boton.textContent = "Enviar";
     } catch (error) {
-      if (error && error.name === "AbortError") {
+      if (error && error.name === "AbortError" && !vencioEspera) {
         if (!respuesta.textContent) burbuja.remove();
         else ocultarEscritura(estado);
         boton.textContent = "Enviar";
+      } else if (error && error.name === "AbortError") {
+        textoEstado.textContent = "No se pudo continuar la conversación.";
+        burbuja.querySelector(".puntos").hidden = true;
+        burbuja.setAttribute("aria-busy", "false");
+        boton.textContent = "Reintentar";
       } else {
         if (!fallo) {
           textoEstado.textContent = "No se pudo continuar la conversación.";
@@ -261,6 +271,7 @@
         boton.textContent = "Reintentar";
       }
     } finally {
+      window.clearTimeout(reloj);
       if (solicitudChat === control) solicitudChat = null;
       ocupado = false;
       boton.disabled = false;

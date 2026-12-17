@@ -108,10 +108,10 @@ def _formatear(fragmentos: list[FragmentoPdf]) -> str:
     return "\n".join(bloques).strip()
 
 
-def buscar_en_fragmentos(fragmentos: list[FragmentoPdf], consulta: str) -> str:
+def elegir_fragmentos(fragmentos: list[FragmentoPdf], consulta: str) -> list[FragmentoPdf]:
     palabras = _palabras(consulta)
     if not fragmentos or not palabras:
-        return SIN_EVIDENCIA
+        return []
     puntuados: list[tuple[int, FragmentoPdf]] = []
     for fragmento in fragmentos:
         bajo = _normalizar(fragmento.texto)
@@ -120,10 +120,38 @@ def buscar_en_fragmentos(fragmentos: list[FragmentoPdf], consulta: str) -> str:
             puntuados.append((puntos, fragmento))
     if puntuados:
         puntuados.sort(key=lambda item: item[0], reverse=True)
-        return _formatear([fragmento for _puntos, fragmento in puntuados[:3]])
+        return [fragmento for _puntos, fragmento in puntuados[:3]]
     if _LECTURA.intersection(palabras):
-        return _formatear(fragmentos[:2])
-    return SIN_EVIDENCIA
+        return fragmentos[:2]
+    return []
+
+
+def texto_dato(fragmentos: list[FragmentoPdf]) -> str:
+    return _formatear(fragmentos)
+
+
+def buscar_en_fragmentos(fragmentos: list[FragmentoPdf], consulta: str) -> str:
+    elegidos = elegir_fragmentos(fragmentos, consulta)
+    if not elegidos:
+        return SIN_EVIDENCIA
+    return _formatear(elegidos)
+
+
+class ResultadoConsulta:
+    def __init__(self, estado: str, fragmentos: tuple[FragmentoPdf, ...]) -> None:
+        self.estado = estado
+        self.fragmentos = fragmentos
+
+
+def pasajes_de(usuario_id: str, hilo_id: str, consulta: str) -> ResultadoConsulta:
+    """Lee los pasajes de este usuario y este hilo. No consulta el contexto ni la web."""
+    guardados = repositorio().fragmentos(usuario_id, hilo_id)
+    if not guardados:
+        return ResultadoConsulta("sin_pdf", ())
+    elegidos = elegir_fragmentos(guardados, consulta)
+    if not elegidos:
+        return ResultadoConsulta("sin_evidencia", ())
+    return ResultadoConsulta("ok", tuple(elegidos))
 
 
 def clave_del_hilo() -> str:
@@ -180,7 +208,7 @@ class NeonAdjuntos:
     def _conectar(self):
         if os.environ.get("ISAIAS_PRUEBAS") == "1":
             raise RuntimeError("Las pruebas no usan la base.")
-        return psycopg.connect(os.environ["DATABASE_URL"])
+        return psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=10)
 
     def reemplazar(self, usuario_id: str, hilo_id: str, resultado: ResultadoPdf) -> None:
         with self._conectar() as base:
