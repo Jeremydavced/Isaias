@@ -1,10 +1,13 @@
-<aside class="lateral">
-  <div class="lateral-cabeza">
-    <strong>Conversaciones</strong>
-  </div>
-  <a class="nuevo" href="/hilos#nuevo">+ Nuevo hilo</a>
+<aside class="lateral" id="historial">
+  <a class="marca marca-lateral" href="/hilos">
+    <span class="marca-icono" aria-hidden="true">
+      <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 96 96"><rect width="96" height="96" rx="22" fill="#E4EFFA"/><path d="M44 26h-9v-6h28v6h-9v44h9v6H35v-6h9z" fill="#315A84"/><circle cx="69" cy="27" r="7" fill="#FFD6BE"/></svg>
+    </span>
+    <strong>Isaías</strong>
+  </a>
+  <a class="nuevo" href="/hilos#nuevo">+ Nuevo chat</a>
   {% if hilos %}
-  <p class="recientes">Recientes</p>
+  <p class="recientes">Tus conversaciones</p>
   <nav>
     {% for id, nombre in hilos %}
     <a class="{% if hilo_id is defined and id == hilo_id %}activo{% endif %}" href="/hilos/{{ id }}">{{ nombre }}</a>
@@ -12,4 +15,5 @@
   </nav>
   {% endif %}
   <p class="correo-lateral">{{ correo }}</p>
+  <p class="rol-lateral">Tutor de estudio</p>
 </aside>

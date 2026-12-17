@@ -9,17 +9,29 @@
 <div class="aplicacion">
   {% include "lateral.html" %}
   <section class="panel conversacion">
-    <p class="ceja">Conversación</p>
-    <h1>{{ titulo }}</h1>
+    <div class="cabeza-chat">
+      <div class="cabeza-titulo">
+        <button class="menu-historial" type="button" id="abrir-historial" aria-expanded="false" aria-controls="historial" aria-label="Conversaciones">
+          <svg width="18" height="14" viewBox="0 0 18 14" aria-hidden="true"><path d="M1 1h16M1 7h16M1 13h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+        <h1>{{ titulo }}</h1>
+      </div>
+      <button class="pastilla" type="button" id="abrir-documentos">Documentos del hilo</button>
+    </div>
     {% if mensajes %}
     <div class="mensajes">
       {% for mensaje in mensajes %}
       <article class="{% if mensaje.autor == 'Tú' %}mensaje-usuario{% else %}mensaje-isaias{% endif %}">
-        <strong>{{ mensaje.autor }}</strong>
+        <strong>{% if mensaje.autor == "Isaias" %}Isaías{% else %}{{ mensaje.autor }}{% endif %}</strong>
         <p>{{ mensaje.texto }}</p>
-        {% if mensaje.cita %}
-        <span class="cita">{{ mensaje.cita }}{% if mensaje.archivo %} <small>{{ mensaje.archivo }}</small>{% endif %}</span>
-        {% endif %}
+        {% for fuente in mensaje.fuentes %}
+        <details class="fuente">
+          <summary>Fuente: {{ fuente.titulo }}</summary>
+          {% if fuente.extracto %}<p>{{ fuente.extracto }}</p>{% endif %}
+          {% if fuente.archivo %}<small>{{ fuente.archivo }}</small>{% endif %}
+          {% if fuente.url %}<a href="{{ fuente.url }}" target="_blank" rel="noopener">{{ fuente.url }}</a>{% endif %}
+        </details>
+        {% endfor %}
       </article>
       {% endfor %}
     </div>
@@ -31,6 +43,10 @@
       <button class="ejemplo" type="button" id="usar-ejemplo">Usar pregunta de ejemplo</button>
     </div>
     {% endif %}
+    <p class="adjunto" id="adjunto" {% if not documento %}hidden{% endif %}>
+      <span>📄 <span data-nombre>{{ documento }}</span> · </span>
+      <button type="button" id="quitar-adjunto">Quitar</button>
+    </p>
     <form class="compositor" method="post" action="/hilos/{{ hilo_id }}">
       <label for="pregunta">Tu pregunta</label>
       <div class="envio">
@@ -39,12 +55,25 @@
       </div>
     </form>
   </section>
+  <aside id="documentos" class="documentos" hidden>
+    <div class="documentos-cabeza">
+      <strong>Documentos del hilo</strong>
+      <button class="pastilla" type="button" id="cerrar-documentos">Cerrar</button>
+    </div>
+    <label class="primario archivo-pdf">
+      Subir PDF
+      <input id="archivo-pdf" type="file" accept="application/pdf,.pdf">
+    </label>
+    <p id="nombre-pdf" class="nombre-pdf"></p>
+    <p id="estado-pdf" class="estado-pdf" role="status"></p>
+  </aside>
 </div>
 <script>
   const PREGUNTA_EJEMPLO = "Según mis apuntes, ¿qué pasa con la vista global si Patio deja de responder?";
   const ESTADOS = {
     esperando: "Pensando cómo responder…",
     apuntes: "Consultando tus apuntes…",
+    documento: "Consultando el documento del hilo…",
     web: "Buscando en la web…",
     escribiendo: "Escribiendo la respuesta…",
   };
@@ -92,7 +121,7 @@
     articulo.className = "mensaje-isaias";
     articulo.setAttribute("aria-busy", "true");
     const autor = document.createElement("strong");
-    autor.textContent = "Isaias";
+    autor.textContent = "Isaías";
     const estado = document.createElement("p");
     estado.className = "estado";
     estado.setAttribute("role", "status");
@@ -109,7 +138,7 @@
     fuentes.className = "fuentes";
     const respuesta = document.createElement("p");
     respuesta.className = "respuesta";
-    articulo.append(autor, estado, fuentes, respuesta);
+    articulo.append(autor, estado, respuesta, fuentes);
     listaMensajes().append(articulo);
     return articulo;
   }
@@ -120,7 +149,8 @@
       const detalle = document.createElement("details");
       detalle.className = "fuente";
       const resumen = document.createElement("summary");
-      resumen.textContent = fuente.titulo || "Fuente";
+      const titulo = fuente.titulo || "Fuente";
+      resumen.textContent = titulo.startsWith("Fuente:") ? titulo : `Fuente: ${titulo}`;
       detalle.append(resumen);
       if (fuente.extracto) {
         const extracto = document.createElement("p");
@@ -219,6 +249,82 @@
       campo.disabled = false;
       campo.focus();
     }
+  });
+
+  const panelDocumentos = document.getElementById("documentos");
+  const estadoPdf = document.getElementById("estado-pdf");
+  const nombrePdf = document.getElementById("nombre-pdf");
+  const entradaPdf = document.getElementById("archivo-pdf");
+  const adjunto = document.getElementById("adjunto");
+  const hiloDocumento = {{ hilo_id|tojson }};
+  const nombreInicial = adjunto.querySelector("[data-nombre]").textContent.trim();
+
+  function mostrarAdjunto(nombre) {
+    adjunto.querySelector("[data-nombre]").textContent = nombre;
+    adjunto.hidden = false;
+  }
+
+  if (nombreInicial) {
+    nombrePdf.textContent = nombreInicial;
+    estadoPdf.textContent = "Listo para consultar";
+  }
+
+  document.getElementById("abrir-documentos").addEventListener("click", () => {
+    panelDocumentos.hidden = false;
+  });
+  document.getElementById("cerrar-documentos").addEventListener("click", () => {
+    panelDocumentos.hidden = true;
+  });
+  document.addEventListener("keydown", (evento) => {
+    if (evento.key !== "Escape" || panelDocumentos.hidden) return;
+    if (!window.matchMedia("(min-width: 901px)").matches) return;
+    panelDocumentos.hidden = true;
+  });
+
+  entradaPdf.addEventListener("change", () => {
+    const archivo = entradaPdf.files && entradaPdf.files[0];
+    if (!archivo) return;
+    nombrePdf.textContent = archivo.name;
+    estadoPdf.textContent = "Subiendo…";
+    const datos = new FormData();
+    datos.append("archivo", archivo);
+    const solicitud = new XMLHttpRequest();
+    let terminado = false;
+    solicitud.open("POST", `/hilos/${hiloDocumento}/documento`);
+    solicitud.upload.addEventListener("load", () => {
+      if (!terminado) estadoPdf.textContent = "Procesando…";
+    });
+    solicitud.addEventListener("load", () => {
+      terminado = true;
+      let cuerpo = {};
+      try {
+        cuerpo = JSON.parse(solicitud.responseText || "{}");
+      } catch (error) {
+        cuerpo = {};
+      }
+      if (solicitud.status >= 200 && solicitud.status < 300 && cuerpo.nombre) {
+        estadoPdf.textContent = "Listo para consultar";
+        nombrePdf.textContent = cuerpo.nombre;
+        mostrarAdjunto(cuerpo.nombre);
+      } else {
+        estadoPdf.textContent = cuerpo.error || "No se pudo usar ese PDF.";
+      }
+      entradaPdf.value = "";
+    });
+    solicitud.addEventListener("error", () => {
+      terminado = true;
+      estadoPdf.textContent = "No se pudo usar ese PDF.";
+    });
+    solicitud.send(datos);
+  });
+
+  document.getElementById("quitar-adjunto").addEventListener("click", async () => {
+    const respuesta = await fetch(`/hilos/${hiloDocumento}/documento`, { method: "DELETE" });
+    if (!respuesta.ok) return;
+    adjunto.hidden = true;
+    adjunto.querySelector("[data-nombre]").textContent = "";
+    nombrePdf.textContent = "";
+    estadoPdf.textContent = "";
   });
 </script>
 {% endblock %}

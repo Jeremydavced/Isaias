@@ -227,7 +227,8 @@ def _buscar(consulta: str) -> str:
 def buscar_documentos(consulta: str) -> str:
     """Busca en los apuntes de docs/.
 
-    Úsala solo cuando la pregunta sea sobre los apuntes o las notas del usuario.
+    Úsala cuando la pregunta sea sobre los apuntes, las notas o el material de estudio.
     Devuelve el archivo, la sección y el texto, o SIN_EVIDENCIA si ningún pasaje responde.
+    Si no hay respaldo, no completes la respuesta con una búsqueda web.
     """
     return _buscar(consulta)

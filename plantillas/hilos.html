@@ -10,8 +10,15 @@
   {% include "lateral.html" %}
   <section class="panel">
     <div class="espacio">
-      <p class="ceja">Tu espacio</p>
-      <h1>Mis conversaciones</h1>
+      <div class="cabeza-titulo">
+        <button class="menu-historial" type="button" id="abrir-historial" aria-expanded="false" aria-controls="historial" aria-label="Conversaciones">
+          <svg width="18" height="14" viewBox="0 0 18 14" aria-hidden="true"><path d="M1 1h16M1 7h16M1 13h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+        <div>
+          <p class="ceja">Tu espacio</p>
+          <h1>Mis conversaciones</h1>
+        </div>
+      </div>
       <p>Abre un hilo anterior o empieza con un tema nuevo.</p>
     </div>
     <form class="crear" id="nuevo" method="post" action="/hilos">

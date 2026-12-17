@@ -12,11 +12,12 @@ from pathlib import Path
 
 import psycopg
 from dotenv import load_dotenv
-from fastapi import FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
+from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from adjuntos import LIMITE_BYTES, extraer_pdf, repositorio
 from documentos import cargar_apuntes
 from main import consultar, eventos_de_respuesta, mensajes_del_hilo, texto_de_respuesta
 
@@ -75,6 +76,25 @@ def preparar_tablas() -> None:
                 titulo TEXT NOT NULL,
                 creado TIMESTAMPTZ NOT NULL DEFAULT now()
             )
+            """
+        )
+        base.execute(
+            """
+            CREATE TABLE IF NOT EXISTS documentos_hilo (
+                id TEXT PRIMARY KEY,
+                usuario_id TEXT NOT NULL REFERENCES usuarios (id) ON DELETE CASCADE,
+                hilo_id TEXT NOT NULL REFERENCES hilos (id) ON DELETE CASCADE,
+                nombre TEXT NOT NULL,
+                pagina INTEGER NOT NULL,
+                texto TEXT NOT NULL,
+                creado TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+            """
+        )
+        base.execute(
+            """
+            CREATE INDEX IF NOT EXISTS documentos_hilo_dueno
+            ON documentos_hilo (usuario_id, hilo_id)
             """
         )
 
@@ -148,9 +168,31 @@ def hilo_propio(usuario_id: str, hilo_id: str) -> str | None:
     return str(fila[0])
 
 
-def presentar(mensajes: list[tuple[str, str]]) -> list[dict[str, str]]:
-    salida: list[dict[str, str]] = []
-    for autor, texto in mensajes:
+def _fuente_visible(fuente: dict) -> dict[str, str] | None:
+    titulo = str(fuente.get("titulo") or "").strip()
+    extracto = str(fuente.get("extracto") or "").strip()
+    archivo = str(fuente.get("archivo") or "").strip()
+    url = fuente.get("url")
+    if not isinstance(url, str) or not url.startswith("http"):
+        url = ""
+    if not titulo and not extracto and not url:
+        return None
+    return {
+        "titulo": titulo or "Fuente",
+        "archivo": archivo,
+        "extracto": extracto,
+        "url": url,
+    }
+
+
+def presentar(mensajes) -> list[dict]:
+    salida: list[dict] = []
+    for item in mensajes:
+        fuentes_reales = None
+        if len(item) >= 3:
+            autor, texto, fuentes_reales = item[0], item[1], item[2]
+        else:
+            autor, texto = item
         limpio = texto.replace("**", "")
         cita = ""
         archivo = ""
@@ -171,12 +213,26 @@ def presentar(mensajes: list[tuple[str, str]]) -> list[dict[str, str]]:
                 cita = " · ".join(partes)
             elif bruto:
                 cita = bruto
+        fuentes: list[dict[str, str]] = []
+        if fuentes_reales is not None:
+            for fuente in fuentes_reales:
+                if not isinstance(fuente, dict):
+                    continue
+                visible = _fuente_visible(fuente)
+                if visible is not None:
+                    fuentes.append(visible)
+        elif cita:
+            fuentes.append({"titulo": cita, "archivo": archivo, "extracto": "", "url": ""})
+        if fuentes and not cita:
+            cita = fuentes[0]["titulo"]
+            archivo = archivo or fuentes[0]["archivo"]
         salida.append(
             {
                 "autor": autor,
                 "texto": limpio.replace("*", "").strip(),
                 "cita": cita,
                 "archivo": archivo,
+                "fuentes": fuentes,
             }
         )
     return salida
@@ -204,8 +260,37 @@ def listar_hilos(usuario_id: str) -> list[tuple[str, str]]:
     return [(str(fila[0]), str(fila[1])) for fila in filas]
 
 
+def vista_hilo(
+    request: Request,
+    correo: str,
+    usuario_id: str,
+    hilo_id: str,
+    titulo: str,
+    mensajes: list[dict[str, str]],
+    aviso: str,
+    status_code: int = 200,
+):
+    return TEMPLATES.TemplateResponse(
+        request,
+        "hilo.html",
+        {
+            "correo": correo,
+            "hilos": listar_hilos(usuario_id),
+            "hilo_id": hilo_id,
+            "titulo": titulo,
+            "mensajes": mensajes,
+            "aviso": aviso,
+            "documento": repositorio().activo(usuario_id, hilo_id),
+        },
+        status_code=status_code,
+    )
+
+
 @asynccontextmanager
 async def vida(_app: FastAPI):
+    if os.environ.get("ISAIAS_PRUEBAS") == "1":
+        yield
+        return
     load_dotenv()
     for nombre in ("GROQ_API_KEY", "TAVILY_API_KEY", "DATABASE_URL", "GOOGLE_API_KEY"):
         if not os.environ.get(nombre):
@@ -349,17 +434,14 @@ def abrir_hilo(request: Request, hilo_id: str):
         aviso = "No se pudo leer la conversación."
     else:
         aviso = ""
-    return TEMPLATES.TemplateResponse(
+    return vista_hilo(
         request,
-        "hilo.html",
-        {
-            "correo": correo,
-            "hilos": listar_hilos(usuario_id),
-            "hilo_id": str(uuid.UUID(hilo_id)),
-            "titulo": titulo,
-            "mensajes": mensajes,
-            "aviso": aviso,
-        },
+        correo,
+        usuario_id,
+        str(uuid.UUID(hilo_id)),
+        titulo,
+        mensajes,
+        aviso,
     )
 
 
@@ -375,17 +457,14 @@ def continuar_hilo(request: Request, hilo_id: str, pregunta: str = Form("")):
     pregunta = pregunta.strip()
     identificador = str(uuid.UUID(hilo_id))
     if not pregunta:
-        return TEMPLATES.TemplateResponse(
+        return vista_hilo(
             request,
-            "hilo.html",
-            {
-                "correo": correo,
-                "hilos": listar_hilos(usuario_id),
-                "hilo_id": identificador,
-                "titulo": titulo,
-                "mensajes": presentar(mensajes_del_hilo(f"{usuario_id}:{identificador}")),
-                "aviso": "Escribe una pregunta.",
-            },
+            correo,
+            usuario_id,
+            identificador,
+            titulo,
+            presentar(mensajes_del_hilo(f"{usuario_id}:{identificador}")),
+            "Escribe una pregunta.",
             status_code=400,
         )
     clave = f"{usuario_id}:{identificador}"
@@ -404,17 +483,14 @@ def continuar_hilo(request: Request, hilo_id: str, pregunta: str = Form("")):
                 ),
                 media_type="text/event-stream",
             )
-        return TEMPLATES.TemplateResponse(
+        return vista_hilo(
             request,
-            "hilo.html",
-            {
-                "correo": correo,
-                "hilos": listar_hilos(usuario_id),
-                "hilo_id": identificador,
-                "titulo": titulo,
-                "mensajes": presentar(mensajes_del_hilo(clave)),
-                "aviso": "Isaias todavía está respondiendo este hilo.",
-            },
+            correo,
+            usuario_id,
+            identificador,
+            titulo,
+            presentar(mensajes_del_hilo(clave)),
+            "Isaias todavía está respondiendo este hilo.",
             status_code=409,
         )
     if "text/event-stream" in request.headers.get("accept", ""):
@@ -428,22 +504,68 @@ def continuar_hilo(request: Request, hilo_id: str, pregunta: str = Form("")):
         texto_de_respuesta(resultado["messages"][-1].content)
     except Exception as error:
         print(f"No se pudo guardar el hilo ({type(error).__name__}).")
-        return TEMPLATES.TemplateResponse(
+        return vista_hilo(
             request,
-            "hilo.html",
-            {
-                "correo": correo,
-                "hilos": listar_hilos(usuario_id),
-                "hilo_id": identificador,
-                "titulo": titulo,
-                "mensajes": presentar(mensajes_del_hilo(clave)),
-                "aviso": "No se pudo continuar la conversación.",
-            },
+            correo,
+            usuario_id,
+            identificador,
+            titulo,
+            presentar(mensajes_del_hilo(clave)),
+            "No se pudo continuar la conversación.",
             status_code=502,
         )
     finally:
         liberar_hilo(clave)
     return RedirectResponse(f"/hilos/{identificador}", status_code=303)
+
+
+def _dueno_del_hilo(request: Request, hilo_id: str):
+    usuario = usuario_de(request)
+    if usuario is None:
+        return JSONResponse({"error": "Inicia sesión."}, status_code=401)
+    usuario_id, _correo = usuario
+    if hilo_propio(usuario_id, hilo_id) is None:
+        return JSONResponse({"error": "No se encontró ese hilo."}, status_code=404)
+    return usuario_id, str(uuid.UUID(hilo_id))
+
+
+@app.get("/hilos/{hilo_id}/documento")
+def ver_documento(request: Request, hilo_id: str):
+    dueno = _dueno_del_hilo(request, hilo_id)
+    if isinstance(dueno, JSONResponse):
+        return dueno
+    usuario_id, identificador = dueno
+    return {"nombre": repositorio().activo(usuario_id, identificador)}
+
+
+@app.post("/hilos/{hilo_id}/documento")
+async def subir_documento(
+    request: Request,
+    hilo_id: str,
+    archivo: UploadFile = File(...),
+):
+    dueno = _dueno_del_hilo(request, hilo_id)
+    if isinstance(dueno, JSONResponse):
+        return dueno
+    usuario_id, identificador = dueno
+    contenido = await archivo.read(LIMITE_BYTES + 1)
+    await archivo.close()
+    resultado = extraer_pdf(archivo.filename or "", contenido)
+    if resultado.error:
+        codigo = 413 if len(contenido) > LIMITE_BYTES and contenido.startswith(b"%PDF-") else 400
+        return JSONResponse({"error": resultado.error}, status_code=codigo)
+    repositorio().reemplazar(usuario_id, identificador, resultado)
+    return {"nombre": resultado.nombre, "estado": "listo"}
+
+
+@app.delete("/hilos/{hilo_id}/documento")
+def quitar_documento(request: Request, hilo_id: str):
+    dueno = _dueno_del_hilo(request, hilo_id)
+    if isinstance(dueno, JSONResponse):
+        return dueno
+    usuario_id, identificador = dueno
+    repositorio().quitar(usuario_id, identificador)
+    return {"ok": True}
 
 
 def _flujo_sse(clave: str, pregunta: str):

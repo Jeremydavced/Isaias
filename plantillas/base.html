@@ -13,13 +13,11 @@
   <header class="barra">
     <a class="marca" href="/">
       <span class="marca-icono" aria-hidden="true">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-          <path d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v7A2.5 2.5 0 0 1 16.5 16H10l-3.5 3v-3H7.5A2.5 2.5 0 0 1 5 13.5v-7Z" stroke="currentColor" stroke-width="1.8"/>
-        </svg>
+        <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 96 96"><rect width="96" height="96" rx="22" fill="#E4EFFA"/><path d="M44 26h-9v-6h28v6h-9v44h9v6H35v-6h9z" fill="#315A84"/><circle cx="69" cy="27" r="7" fill="#FFD6BE"/></svg>
       </span>
       <span>
-        <strong>Isaias</strong>
-        <small>Asistente de estudio</small>
+        <strong>Isaías</strong>
+        <small>Proyecto académico</small>
       </span>
     </a>
     <div class="barra-acciones">
@@ -30,5 +28,20 @@
   <main class="principal">
     {% block cuerpo %}{% endblock %}
   </main>
+  <script>
+    const menuHistorial = document.getElementById("abrir-historial");
+    const panelHistorial = document.getElementById("historial");
+    if (menuHistorial && panelHistorial) {
+      menuHistorial.addEventListener("click", () => {
+        const abierto = panelHistorial.classList.toggle("abierto");
+        menuHistorial.setAttribute("aria-expanded", abierto ? "true" : "false");
+      });
+      document.addEventListener("keydown", (evento) => {
+        if (evento.key !== "Escape" || !panelHistorial.classList.contains("abierto")) return;
+        panelHistorial.classList.remove("abierto");
+        menuHistorial.setAttribute("aria-expanded", "false");
+      });
+    }
+  </script>
 </body>
 </html>
