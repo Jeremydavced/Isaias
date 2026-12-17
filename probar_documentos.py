@@ -8,7 +8,9 @@ from unittest.mock import patch
 
 os.environ["ISAIAS_PRUEBAS"] = "1"
 
+import anyio
 from fastapi.testclient import TestClient
+from starlette.concurrency import iterate_in_threadpool
 
 import adjuntos
 import web
@@ -242,6 +244,132 @@ class DocumentosDelHilo(unittest.TestCase):
             )
         finally:
             hilo_actual.reset(token)
+
+    def test_la_config_encuentra_el_pdf_sin_contexto(self):
+        self._subir(
+            "bruma.pdf",
+            pdf_con_paginas(["El proyecto de ejemplo se llama Bruma Cedro."]),
+        )
+        self.assertEqual(set(adjuntos.buscar_documento_hilo.args), {"consulta"})
+        token = hilo_actual.set("")
+        try:
+            hallado = adjuntos.buscar_documento_hilo.invoke(
+                {"consulta": "como se llama el proyecto de ejemplo"},
+                config={"configurable": {"thread_id": f"{USUARIO_A}:{HILO}"}},
+            )
+        finally:
+            hilo_actual.reset(token)
+        self.assertIn("Bruma Cedro", hallado)
+        self.assertIn("bruma.pdf · pág. 1", hallado)
+        self.assertTrue(hallado.startswith("aviso:"))
+
+    def test_la_config_no_abre_el_pdf_de_otro_hilo(self):
+        self._subir(
+            "bruma.pdf",
+            pdf_con_paginas(["El proyecto de ejemplo se llama Bruma Cedro."]),
+        )
+        otro = "11111111-1111-1111-1111-111111111111"
+        token = hilo_actual.set(f"{USUARIO_A}:{HILO}")
+        try:
+            hallado = adjuntos.buscar_documento_hilo.invoke(
+                {"consulta": "proyecto"},
+                config={"configurable": {"thread_id": f"{USUARIO_A}:{otro}"}},
+            )
+        finally:
+            hilo_actual.reset(token)
+        self.assertEqual(hallado, SIN_EVIDENCIA)
+        self.assertEqual(MEMORIA.fragmentos(USUARIO_A, otro), [])
+
+    def test_la_llamada_de_la_herramienta_recibe_el_hilo(self):
+        self._subir(
+            "bruma.pdf",
+            pdf_con_paginas(["El proyecto de ejemplo se llama Bruma Cedro."]),
+        )
+        token = hilo_actual.set("")
+        try:
+            resultado = adjuntos.buscar_documento_hilo.invoke(
+                {
+                    "name": "buscar_documento_hilo",
+                    "id": "consulta-bruma",
+                    "args": {"consulta": "nombre del proyecto de ejemplo"},
+                    "type": "tool_call",
+                },
+                config={"configurable": {"thread_id": f"{USUARIO_A}:{HILO}"}},
+            )
+        finally:
+            hilo_actual.reset(token)
+        texto = str(getattr(resultado, "content", resultado))
+        self.assertIn("Bruma Cedro", texto)
+        self.assertNotIn("tavily", texto.lower())
+
+    def test_resumir_devuelve_la_pagina_guardada(self):
+        self._subir(
+            "bruma.pdf",
+            pdf_con_paginas(["El proyecto de ejemplo se llama Bruma Cedro."]),
+        )
+        hallado = self._consultar(USUARIO_A, "resume el archivo")
+        self.assertIn("Bruma Cedro", hallado)
+        self.assertIn("bruma.pdf · pág. 1", hallado)
+        self.assertEqual(self._consultar(USUARIO_A, "destellos"), SIN_EVIDENCIA)
+
+    def test_el_streaming_cambia_de_hilo_y_la_config_conserva_el_pdf(self):
+        self._subir(
+            "bruma.pdf",
+            pdf_con_paginas(["El proyecto de ejemplo se llama Bruma Cedro."]),
+        )
+        clave = f"{USUARIO_A}:{HILO}"
+        visto = []
+
+        def generador():
+            token = hilo_actual.set(clave)
+            try:
+                yield "esperando"
+                visto.append(hilo_actual.get())
+                yield adjuntos.buscar_documento_hilo.invoke(
+                    {"consulta": "proyecto de ejemplo"},
+                    config={"configurable": {"thread_id": clave}},
+                )
+            finally:
+                try:
+                    hilo_actual.reset(token)
+                except ValueError:
+                    hilo_actual.set("")
+
+        async def leer():
+            valores = []
+            async for parte in iterate_in_threadpool(generador()):
+                valores.append(parte)
+            return valores
+
+        valores = anyio.run(leer)
+        self.assertEqual(valores[0], "esperando")
+        self.assertEqual(visto, [""])
+        self.assertIn("Bruma Cedro", valores[1])
+
+    def test_cerrar_el_stream_no_falla_al_cambiar_de_hilo(self):
+        def falso(_hilo, _pregunta):
+            yield {"tipo": "done"}
+
+        async def leer():
+            with patch("main._eventos_de_respuesta", falso):
+                valores = []
+                async for parte in iterate_in_threadpool(
+                    eventos_de_respuesta(f"{USUARIO_A}:{HILO}", "proyecto")
+                ):
+                    valores.append(parte)
+            return valores
+
+        self.assertEqual(anyio.run(leer), [{"tipo": "done"}])
+        self.assertEqual(hilo_actual.get(), "")
+
+    def test_el_indicador_de_escritura_se_oculta(self):
+        html = (RAIZ / "plantillas" / "hilo.html").read_text(encoding="utf-8")
+        css = (RAIZ / "estatico" / "estilo.css").read_text(encoding="utf-8")
+        self.assertIn(".estado[hidden],\n.puntos[hidden] {\n  display: none;\n}", css)
+        self.assertIn("function ocultarEscritura(estado)", html)
+        self.assertIn("ocultarEscritura(estado);", html)
+        self.assertIn('error.name === "AbortError"', html)
+        self.assertIn("solicitudChat.abort()", html)
 
     def test_la_respuesta_marca_el_hilo_sin_abrir_la_base(self):
         visto = []

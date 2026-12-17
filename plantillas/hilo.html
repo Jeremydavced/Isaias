@@ -174,6 +174,14 @@
     }
   }
 
+  let solicitudChat = null;
+
+  function ocultarEscritura(estado) {
+    const texto = estado.querySelector(".estado-texto");
+    if (texto) texto.textContent = "";
+    estado.hidden = true;
+  }
+
   async function leerEventos(cuerpo, alEvento) {
     const lector = cuerpo.getReader();
     const decodificador = new TextDecoder();
@@ -212,11 +220,14 @@
     const textoEstado = burbuja.querySelector(".estado-texto");
     const respuesta = burbuja.querySelector(".respuesta");
     let fallo = false;
+    const control = new AbortController();
+    solicitudChat = control;
     try {
       const resultado = await fetch(formulario.action, {
         method: "POST",
         headers: { Accept: "text/event-stream" },
         body: datos,
+        signal: control.signal,
       });
       if (!resultado.ok || !resultado.body) throw new Error("corte");
       await leerEventos(resultado.body, (nombre, carga) => {
@@ -232,18 +243,25 @@
         }
       });
       if (fallo) throw new Error("respuesta");
-      estado.hidden = true;
+      ocultarEscritura(estado);
       burbuja.setAttribute("aria-busy", "false");
       campo.value = "";
       boton.textContent = "Enviar";
     } catch (error) {
-      if (!fallo) {
-        textoEstado.textContent = "No se pudo continuar la conversación.";
+      if (error && error.name === "AbortError") {
+        if (!respuesta.textContent) burbuja.remove();
+        else ocultarEscritura(estado);
+        boton.textContent = "Enviar";
+      } else {
+        if (!fallo) {
+          textoEstado.textContent = "No se pudo continuar la conversación.";
+        }
+        burbuja.querySelector(".puntos").hidden = true;
+        burbuja.setAttribute("aria-busy", "false");
+        boton.textContent = "Reintentar";
       }
-      burbuja.querySelector(".puntos").hidden = true;
-      burbuja.setAttribute("aria-busy", "false");
-      boton.textContent = "Reintentar";
     } finally {
+      if (solicitudChat === control) solicitudChat = null;
       ocupado = false;
       boton.disabled = false;
       campo.disabled = false;
@@ -276,9 +294,14 @@
     panelDocumentos.hidden = true;
   });
   document.addEventListener("keydown", (evento) => {
-    if (evento.key !== "Escape" || panelDocumentos.hidden) return;
-    if (!window.matchMedia("(min-width: 901px)").matches) return;
-    panelDocumentos.hidden = true;
+    if (evento.key !== "Escape") return;
+    if (!panelDocumentos.hidden) {
+      if (window.matchMedia("(min-width: 901px)").matches) panelDocumentos.hidden = true;
+      return;
+    }
+    const panelHistorial = document.getElementById("historial");
+    if (panelHistorial && panelHistorial.classList.contains("abierto")) return;
+    if (solicitudChat) solicitudChat.abort();
   });
 
   entradaPdf.addEventListener("change", () => {

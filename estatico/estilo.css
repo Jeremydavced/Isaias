@@ -493,6 +493,10 @@ textarea { resize: vertical; min-height: 3.2rem; }
   margin: 0.2rem 0 0;
   color: var(--suave);
 }
+.estado[hidden],
+.puntos[hidden] {
+  display: none;
+}
 .puntos { display: inline-flex; gap: 0.22rem; }
 .puntos span {
   width: 0.38rem;

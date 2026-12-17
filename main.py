@@ -251,13 +251,20 @@ def _retirar_turno_incompleto(agente, config: dict, pregunta: str) -> None:
         agente.update_state(config, {"messages": borrar})
 
 
+def _soltar_hilo(token) -> None:
+    try:
+        hilo_actual.reset(token)
+    except ValueError:
+        hilo_actual.set("")
+
+
 def eventos_de_respuesta(hilo: str, pregunta: str):
     """Estados reales del agente: apuntes, documento, web y el texto final."""
     token = hilo_actual.set(hilo)
     try:
         yield from _eventos_de_respuesta(hilo, pregunta)
     finally:
-        hilo_actual.reset(token)
+        _soltar_hilo(token)
 
 
 def _eventos_de_respuesta(hilo: str, pregunta: str):
